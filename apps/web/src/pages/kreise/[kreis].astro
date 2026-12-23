@@ -11,6 +11,7 @@ import {
   kreisName,
   kreisSlug,
   kreisZusammenfassung,
+  plusTage,
   saisonJahr,
 } from '../../lib/anzeige';
 
@@ -24,16 +25,35 @@ const [kommend, orte] = await Promise.all([
   listeOrte(),
 ]);
 const jahr = saisonJahr(h, kommend.termine[0]?.datum);
+// Außerhalb der Saison die letzten 12 Monate zeigen, statt die Seite auf noindex zu setzen –
+// sonst fällt sie bis zur nächsten Saison aus dem Google-Index (wie die Ortsseiten, Issue #106)
+const bisher =
+  kommend.gesamt === 0
+    ? await sucheTermine({
+        landkreis: [k],
+        von: plusTage(h, -365),
+        bis: plusTage(h, -1),
+        limit: 120,
+      })
+    : { gesamt: 0, termine: [] };
+const vergangen = [...bisher.termine].reverse();
 const ortListe = orte.filter((o) => o.landkreis === k);
 const mitTerminen = ortListe.filter((o) => o.anzahlKommend > 0);
+const slugsVorbei = new Set(vergangen.map((t) => t.ort.slug));
+const orteVorbei = ortListe.filter((o) => slugsVorbei.has(o.slug));
+const naechstesJahr = String(Number(h.slice(0, 4)) + (h.slice(5, 7) >= '07' ? 1 : 0));
 const zusammenfassung = kreisZusammenfassung(kommend.gesamt, mitTerminen.length);
 Astro.response.headers.set('Cache-Control', 'public, max-age=300');
 ---
 
 <Base
   title={`Kirmes ${imKreis(k)} ${jahr} – alle Termine`}
-  description={`Kirmes ${imKreis(k)}: ${zusammenfassung} Kirmestanz, Kindertanz und Brauchtum.`}
-  noindex={kommend.gesamt === 0}
+  description={
+    kommend.gesamt === 0 && vergangen.length > 0
+      ? `Kirmes ${imKreis(k)}: ${vergangen.length === 1 ? '1 Termin' : `${vergangen.length} Termine`} der letzten Saison, Termine ${naechstesJahr} folgen. Kirmestanz, Kindertanz und Brauchtum.`
+      : `Kirmes ${imKreis(k)}: ${zusammenfassung} Kirmestanz, Kindertanz und Brauchtum.`
+  }
+  noindex={kommend.gesamt === 0 && vergangen.length === 0}
   jsonLd={[
     brotkrumenJsonLd(
       [
@@ -50,6 +70,12 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=300');
   <section class="einstieg">
     <h1>Kirmes {imKreis(k)}</h1>
     {kommend.gesamt > 0 && <p class="unterzeile">{zusammenfassung}</p>}
+    {kommend.gesamt === 0 && vergangen.length > 0 && (
+      <p class="unterzeile">
+        Die Kirmessaison ist vorbei. Die Termine für {naechstesJahr} tragen wir ein, sobald sie
+        bekannt sind. <a href="/termin-melden">Kirmes melden</a>
+      </p>
+    )}
     <p class="klein">
       <a href={`/kalender-abonnieren?kreis=${k}`}>Alle Termine {imKreis(k)} abonnieren</a>
     </p>
@@ -59,7 +85,13 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=300');
     <div>
       {/* Überschriftenfolge h1 → h2 → h3 für Bildschirmleser (Issue #347) */}
       <h2 class="sr-only">Kommende Termine</h2>
-      <TerminListe termine={kommend.termine} />
+      <TerminListe termine={kommend.termine} leer={vergangen.length === 0} />
+      {vergangen.length > 0 && (
+        <>
+          <h2>Letzte Saison</h2>
+          <TerminListe termine={vergangen} hinweis={false} />
+        </>
+      )}
       {kommend.gesamt > kommend.termine.length && (
         <a class="mehr" href={`/termine?kreis=${encodeURIComponent(k)}`}>
           Alle {kommend.gesamt} Termine {imKreis(k)} <Icon name="pfeil" />
@@ -68,7 +100,16 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=300');
     </div>
     <aside class="seitenleiste">
       <h2>Orte {imKreis(k)}</h2>
-      {mitTerminen.length === 0 && (
+      {mitTerminen.length === 0 && orteVorbei.length > 0 && (
+        <ul class="kreisliste">
+          {orteVorbei.map((o) => (
+            <li>
+              <a href={`/orte/${o.slug}`}>{o.name}</a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {mitTerminen.length === 0 && orteVorbei.length === 0 && (
         <p class="leise">
           Noch keine Orte mit Terminen. <a href="/orte">Euren Ort suchen</a> ·{' '}
           <a href="/termin-melden">Kirmes melden</a>
